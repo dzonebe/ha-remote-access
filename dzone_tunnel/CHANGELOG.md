@@ -1,0 +1,31 @@
+# Wijzigingen
+
+## 0.5.2
+
+- Het logboek toont niet langer de onschuldige melding "work connection pool
+  is full".
+
+## 0.5.1
+
+- Links naar media en spraak die Home Assistant aanmaakt, gebruiken nu HTTPS
+  wanneer je van buitenaf verbonden bent.
+
+## 0.5.0
+
+- De app stelt Home Assistant zelf in onder **Instellingen → Systeem → Netwerk**
+  en raakt `configuration.yaml` niet meer aan.
+- Werkt ook op installaties waar Home Assistant op poort 80 luistert.
+
+## 0.4.0
+
+- De app stelt Home Assistant bij de eerste start zelf in; de handmatige stap in
+  `configuration.yaml` vervalt.
+
+## 0.3.0
+
+- Je sluit je abonnement af via een link in het logboek. Na de betaling komt de
+  verbinding vanzelf tot stand.
+
+## 0.2.0
+
+- Een token invullen is niet meer nodig: je kiest alleen een subdomein.
