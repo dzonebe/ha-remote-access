@@ -173,6 +173,9 @@ type = "http"
 localIP = "homeassistant"
 localPort = ${HA_PORT}
 subdomain = "${SUBDOMAIN}"
+# Visitors always arrive over HTTPS; frps would otherwise report plain HTTP and
+# Home Assistant would build http:// links for media and text-to-speech.
+requestHeaders.set.x-forwarded-proto = "https"
 EOF
   )
 
