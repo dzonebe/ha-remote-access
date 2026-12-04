@@ -17,10 +17,17 @@ while read -r line; do
   elif [ "$type" = "http/config" ]; then
     ok "$(jq -c . /tmp/state.json)"
   elif [ "$type" = "http/config/configure" ]; then
-    jq -c --argjson c "$(jq -c '.config' <<<"$line")" \
-      '.pending = ($c + {created_at: "now", error: null, error_message: null}) | .active_config_type = "pending"' \
-      /tmp/state.json > /tmp/state.new && mv /tmp/state.new /tmp/state.json
-    ok '{"restart":true}'
+    # Like Home Assistant: a single address is stored with a /32 mask, and a
+    # config equal to the stable one is not staged and causes no restart.
+    new="$(jq -c '.config | .trusted_proxies |= ((. // []) | map(if test("/") then . else . + "/32" end))' <<<"$line")"
+    if [ "$(jq -c --argjson c "$new" '(.stable | del(.created_at, .error, .error_message)) == $c' /tmp/state.json)" = "true" ]; then
+      ok '{"restart":false}'
+    else
+      jq -c --argjson c "$new" \
+        '.pending = ($c + {created_at: "now", error: null, error_message: null}) | .active_config_type = "pending"' \
+        /tmp/state.json > /tmp/state.new && mv /tmp/state.new /tmp/state.json
+      ok '{"restart":true}'
+    fi
   elif [ "$type" = "http/config/promote" ]; then
     jq -c '.stable = .pending | .pending = null | .active_config_type = "stable"' \
       /tmp/state.json > /tmp/state.new && mv /tmp/state.new /tmp/state.json

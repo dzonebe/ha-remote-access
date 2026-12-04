@@ -1,5 +1,13 @@
 # Wijzigingen
 
+## 0.5.3
+
+- De app meldt niet langer onterecht dat de netwerkinstelling van Home Assistant
+  niet bevestigd kon worden, en herstart Home Assistant niet meer onnodig.
+- Hoofdletters in het subdomein worden aanvaard, en een ongeldig subdomein geeft
+  een duidelijke melding in het logboek.
+- De instellingen hebben een naam en uitleg in het Nederlands en het Engels.
+
 ## 0.5.2
 
 - Het logboek toont niet langer de onschuldige melding "work connection pool

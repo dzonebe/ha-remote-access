@@ -1,0 +1,15 @@
+configuration:
+  subdomain:
+    name: Subdomain
+    description: >-
+      The first part of your address: choose "family-janssens" and your address
+      becomes https://family-janssens.ha.dzone.be. Use letters, digits and
+      hyphens.
+  configure_home_assistant:
+    name: Configure Home Assistant automatically
+    description: >-
+      Let the app change the one Home Assistant network setting it needs. Home
+      Assistant restarts once for this.
+  servers:
+    name: Servers
+    description: DZone's servers. Leave this unchanged.

@@ -1,0 +1,15 @@
+configuration:
+  subdomain:
+    name: Subdomein
+    description: >-
+      Het eerste deel van je adres: kies je "familie-janssens", dan wordt je
+      adres https://familie-janssens.ha.dzone.be. Gebruik letters, cijfers en
+      koppeltekens.
+  configure_home_assistant:
+    name: Home Assistant automatisch instellen
+    description: >-
+      Laat de app de nodige netwerkinstelling van Home Assistant zelf aanpassen.
+      Home Assistant herstart daarvoor één keer.
+  servers:
+    name: Servers
+    description: De servers van DZone. Laat dit ongewijzigd.

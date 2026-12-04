@@ -9,18 +9,23 @@ TOKEN_FILE=/data/token
 
 # Read with jq rather than bashio::config, which needs the Supervisor API.
 OPTIONS=/data/options.json
-SUBDOMAIN="$(jq -r '.subdomain // ""' "$OPTIONS")"
+# Capitals and stray spaces are what people type most; accept them.
+SUBDOMAIN="$(jq -r '.subdomain // ""' "$OPTIONS" | tr 'A-Z' 'a-z' | tr -d '[:space:]')"
 
-# Re-validated here because the value is written into a config file.
+# Checked here, not in the option schema: Home Assistant would show the raw
+# pattern as the error. The value is also written into a config file below.
 [[ "$SUBDOMAIN" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] \
-  || bashio::exit.nok "Invalid subdomain: lowercase letters, digits and hyphens only."
+  || bashio::exit.nok "'${SUBDOMAIN}' cannot be used as a subdomain. Use only letters, digits and hyphens, for example: family-janssens. Change it under Configuration and start the app again."
 
 # --- Home Assistant's HTTP settings -------------------------------------------
 # Read and changed through Home Assistant's own websocket API, the same way
 # Settings > System > Network does.
 CORE_WS="${CORE_WS:-ws://supervisor/core/websocket}"
 HA_WAIT="${HA_WAIT:-15}" # seconds between checks while Home Assistant restarts
-PROXIES='["172.30.33.0/24","127.0.0.1"]'
+# Written the way Home Assistant stores them: a single address gets a /32 mask.
+PROXIES='["172.30.33.0/24","127.0.0.1/32"]'
+# jq helper: compare proxies regardless of that mask (127.0.0.1 = 127.0.0.1/32).
+BARE='def bare: map(sub("/32$"; ""));'
 
 # ws '<message with "id":1>': authenticates, sends one command, prints its reply.
 ws() {
@@ -30,8 +35,9 @@ ws() {
 
 # trusts_tunnel '<http config>': does this config already accept the tunnel?
 trusts_tunnel() {
-  jq -e --argjson want "$PROXIES" \
-    '.use_x_forwarded_for == true and (($want - (.trusted_proxies // [])) | length == 0)' \
+  jq -e --argjson want "$PROXIES" "$BARE"'
+    .use_x_forwarded_for == true
+    and ((($want | bare) - ((.trusted_proxies // []) | bare)) | length == 0)' \
     <<<"$1" >/dev/null 2>&1
 }
 
@@ -72,14 +78,19 @@ configure_home_assistant() {
     return 0
   fi
 
-  wanted="$(jq -c --argjson want "$PROXIES" \
-    'del(.created_at, .error, .error_message)
-     | .use_x_forwarded_for = true
-     | .trusted_proxies = (((.trusted_proxies // []) + $want) | unique)' <<<"$stable")"
+  # Keep what is there and add only the proxies that are missing.
+  wanted="$(jq -c --argjson want "$PROXIES" "$BARE"'
+    del(.created_at, .error, .error_message)
+    | .use_x_forwarded_for = true
+    | (.trusted_proxies // []) as $have
+    | .trusted_proxies = $have + [$want[] | select(([.] | bare) - ($have | bare) | length > 0)]' <<<"$stable")"
   reply="$(ws "{\"id\":1,\"type\":\"http/config/configure\",\"config\":${wanted}}" || true)"
   if [ "$(jq -r '.success' <<<"$reply" 2>/dev/null)" != "true" ]; then
     manual_config_hint "Home Assistant did not accept the HTTP settings."
     return 0
+  fi
+  if [ "$(jq -r '.result.restart' <<<"$reply")" != "true" ]; then
+    return 0 # Home Assistant saw nothing to change.
   fi
   bashio::log.info "Set Home Assistant to trust the tunnel. Home Assistant restarts once to apply this."
 

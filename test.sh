@@ -26,9 +26,16 @@ n=$(docker exec "$id" sh -c 'for f in /tmp/frpc-*.toml; do frpc verify -c "$f" >
 # The log filter must let frpc's ordinary lines through, unbuffered.
 docker logs "$id" 2>&1 | grep -q "try to connect to server" || { echo "FAIL: frpc output is missing from the log"; exit 1; }
 
-# A subdomain that could break out of the TOML string must stop the app.
+# A subdomain that could break out of the TOML string must stop the app, with
+# a message a customer can act on.
 out=$(run_app 'x\"\nserverAddr = \"evil' 2>&1 || true)
-grep -q "Invalid subdomain" <<<"$out" || { echo "FAIL: invalid subdomain was not rejected"; echo "$out"; exit 1; }
+grep -q "cannot be used as a subdomain" <<<"$out" || { echo "FAIL: invalid subdomain was not rejected"; echo "$out"; exit 1; }
+
+# Capitals and spaces are accepted and normalised.
+caps=$(run_app ' TheGame ' -d)
+sleep 5
+docker exec "$caps" grep -q 'subdomain = "thegame"' /tmp/frpc-t1.example.test.toml || { echo "FAIL: capitals in the subdomain were not accepted"; docker logs "$caps" 2>&1 | tail -3; exit 1; }
+docker rm -f "$caps" >/dev/null 2>&1
 # --- Home Assistant HTTP settings ---------------------------------------------
 # scenario <name> <stable config json> [extra option] [mode]
 # Starts the app next to tests/fake_ha_ws.sh, a stand-in for Home Assistant's
@@ -53,10 +60,10 @@ scenario() {
 state() { docker exec "dzt-ws-$1" jq -c "$2" /tmp/state.json; }
 sent() { docker exec "dzt-ws-$1" sh -c "grep -c '\"type\":\"$2\"' /tmp/ws_requests || true"; }
 check() { if eval "$2"; then :; else echo "FAIL: $1"; docker logs "dzt-ws-$3" 2>&1 | tail -8; exit 1; fi; }
-trap 'docker rm -f "$id" dzt-ws-fresh dzt-ws-done dzt-ws-merge dzt-ws-off dzt-ws-old >/dev/null 2>&1' EXIT
+trap 'docker rm -f "$id" dzt-ws-fresh dzt-ws-done dzt-ws-merge dzt-ws-stored dzt-ws-off dzt-ws-old >/dev/null 2>&1' EXIT
 
 scenario fresh '"server_port":80'
-check "the tunnel is not trusted after a fresh start" '[ "$(state fresh ".stable | [.use_x_forwarded_for, .trusted_proxies, .server_port, .ip_ban_enabled]")" = "[true,[\"127.0.0.1\",\"172.30.33.0/24\"],80,true]" ]' fresh
+check "the tunnel is not trusted after a fresh start" '[ "$(state fresh ".stable | [.use_x_forwarded_for, .trusted_proxies, .server_port, .ip_ban_enabled]")" = "[true,[\"172.30.33.0/24\",\"127.0.0.1/32\"],80,true]" ]' fresh
 check "the change was not confirmed" '[ "$(state fresh .pending)" = "null" ] && [ "$(sent fresh http/config/promote)" -eq 1 ]' fresh
 check "metadata was sent back to Home Assistant" '! docker exec dzt-ws-fresh grep configure /tmp/ws_requests | grep -q created_at' fresh
 check "the tunnel does not use the Home Assistant port" 'docker exec dzt-ws-fresh grep -q "localPort = 80" /tmp/frpc-t1.example.test.toml' fresh
@@ -65,8 +72,13 @@ scenario done '"server_port":8123,"use_x_forwarded_for":true,"trusted_proxies":[
 check "settings that were already right were changed" '[ "$(sent done http/config/configure)" -eq 0 ]' done
 check "port 8123 was not kept" 'docker exec dzt-ws-done grep -q "localPort = 8123" /tmp/frpc-t1.example.test.toml' done
 
-scenario merge '"server_port":8123,"use_x_forwarded_for":true,"trusted_proxies":["10.0.0.5"]'
-check "an existing trusted proxy was dropped" '[ "$(state merge ".stable.trusted_proxies")" = "[\"10.0.0.5\",\"127.0.0.1\",\"172.30.33.0/24\"]" ]' merge
+scenario merge '"server_port":8123,"use_x_forwarded_for":true,"trusted_proxies":["10.0.0.5/32","127.0.0.1/32"]'
+check "an existing trusted proxy was dropped or doubled" '[ "$(state merge ".stable.trusted_proxies")" = "[\"10.0.0.5/32\",\"127.0.0.1/32\",\"172.30.33.0/24\"]" ]' merge
+
+# What Home Assistant really stores after the settings were entered by hand or
+# migrated from configuration.yaml: 127.0.0.1 with a /32 mask.
+scenario stored '"server_port":8123,"use_x_forwarded_for":true,"trusted_proxies":["172.30.33.0/24","127.0.0.1/32"]'
+check "settings stored by Home Assistant itself were not recognised" '[ "$(sent stored http/config/configure)" -eq 0 ] && ! docker logs dzt-ws-stored 2>&1 | grep -q "Trust X-Forwarded-For"' stored
 
 scenario off '"server_port":8123' ',"configure_home_assistant":false'
 check "the opt-out was ignored" '[ "$(sent off http/config/configure)" -eq 0 ] && [ "$(state off ".stable.use_x_forwarded_for")" = "null" ]' off
