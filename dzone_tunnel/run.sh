@@ -144,12 +144,17 @@ SUBSCRIBE_URL="${ENROLL_URL%/ha-enroll}/ha-subscribe?s=${SUBDOMAIN}&c=${CODE}"
 
 # Ask where we stand. The website being unreachable must never keep an already
 # approved installation offline, so anything but a clear refusal carries on.
-STATUS="$(curl -s -m 20 -A 'Mozilla/5.0 (compatible; dzone-ha-app)' \
+ENROLLMENT="$(curl -s -m 20 -A 'Mozilla/5.0 (compatible; dzone-ha-app)' \
   -H 'Content-Type: application/json' \
   -d "{\"subdomain\":\"${SUBDOMAIN}\",\"token_hash\":\"${TOKEN_HASH}\"}" \
-  "$ENROLL_URL" | jq -r '.status // ""' 2>/dev/null || true)"
+  "$ENROLL_URL" || true)"
+STATUS="$(jq -r '.status // ""' <<<"$ENROLLMENT" 2>/dev/null || true)"
 case "$STATUS" in
-  active)  bashio::log.info "Active for ${SUBDOMAIN}.ha.dzone.be. Manage your subscription: ${SUBSCRIBE_URL}" ;;
+  active)  bashio::log.info "Active for ${SUBDOMAIN}.ha.dzone.be"
+           # Only customers with a subscription have something to manage.
+           if [ "$(jq -r '.subscription' <<<"$ENROLLMENT" 2>/dev/null)" = "true" ]; then
+             bashio::log.info "Manage your subscription: ${SUBSCRIBE_URL}"
+           fi ;;
   pending) bashio::log.warning "Not active yet. Subscribe here: ${SUBSCRIBE_URL}"
            bashio::log.warning "The connection starts by itself within a few minutes after payment. Pairing code: ${CODE}" ;;
   blocked) bashio::log.warning "Remote access is blocked. Contact DZone. Pairing code: ${CODE}" ;;

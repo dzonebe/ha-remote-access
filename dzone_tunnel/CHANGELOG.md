@@ -1,5 +1,10 @@
 # Wijzigingen
 
+## 0.5.4
+
+- De link om je abonnement te beheren verschijnt alleen nog als je een
+  abonnement hebt.
+
 ## 0.5.3
 
 - De app meldt niet langer onterecht dat de netwerkinstelling van Home Assistant
