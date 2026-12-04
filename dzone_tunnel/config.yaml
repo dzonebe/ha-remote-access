@@ -2,6 +2,7 @@ name: DZone Remote Access
 version: "0.5.3"
 slug: dzone_tunnel
 description: Maakt Home Assistant van buitenaf bereikbaar via <naam>.ha.dzone.be
+url: https://github.com/dzonebe/ha-remote-access
 arch:
   - aarch64
   - amd64
