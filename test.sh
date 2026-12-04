@@ -23,6 +23,8 @@ sleep 5
 docker exec "$id" grep -Eqx '[a-f0-9]{64}' /data/token || { echo "FAIL: no token was generated"; exit 1; }
 n=$(docker exec "$id" sh -c 'for f in /tmp/frpc-*.toml; do frpc verify -c "$f" >&2 || exit 1; echo; done | wc -l')
 [ "$n" -eq 2 ] || { echo "FAIL: expected 2 valid configs, got $n"; exit 1; }
+# The log filter must let frpc's ordinary lines through, unbuffered.
+docker logs "$id" 2>&1 | grep -q "try to connect to server" || { echo "FAIL: frpc output is missing from the log"; exit 1; }
 
 # A subdomain that could break out of the TOML string must stop the app.
 out=$(run_app 'x\"\nserverAddr = \"evil' 2>&1 || true)
