@@ -1,5 +1,9 @@
 # Wijzigingen
 
+## 0.5.7
+
+- Het logboek toont geen technische opstart- en stopregels meer.
+
 ## 0.5.6
 
 - Is het gekozen subdomein al in gebruik of niet toegestaan, dan krijg je daar

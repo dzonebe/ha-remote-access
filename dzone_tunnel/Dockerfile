@@ -25,6 +25,10 @@ RUN set -eux; \
       "frp_${FRP_VERSION}_linux_${arch}/frpc"; \
     rm /tmp/frp.tgz
 
+# The start-up system (s6) reports every step it takes; customers only need the
+# app's own messages. 0 keeps its errors and drops the rest.
+ENV S6_VERBOSITY=0
+
 COPY run.sh frpc-log.awk /
 RUN chmod a+x /run.sh
 
