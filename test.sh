@@ -12,7 +12,7 @@ docker build -q -t "$IMG" dzone_tunnel >/dev/null
 # run_app <subdomain> [docker run flags...]: starts the app as Supervisor would.
 run_app() {
   local subdomain=$1; shift
-  docker run "$@" --rm --entrypoint sh -e ENROLL_URL=http://127.0.0.1:9/ \
+  docker run "$@" --rm --entrypoint sh -e ENROLL_URL=http://127.0.0.1:9/ -e CORE_API=http://127.0.0.1:9 \
     -e OPTS="{\"subdomain\":\"$subdomain\",\"servers\":[\"t1.example.test\",\"t2.example.test\"]}" \
     "$IMG" -c 'mkdir -p /data && printf %s "$OPTS" > /data/options.json && exec /init /run.sh'
 }
@@ -62,7 +62,7 @@ docker rm -f "$caps" >/dev/null 2>&1
 DEFAULTS='"cors_allowed_origins":[],"login_attempts_threshold":-1,"ip_ban_enabled":true,"ssl_profile":"intermediate_v6","use_x_frame_options":true,"created_at":"t","error":null,"error_message":null'
 scenario() {
   docker rm -f "dzt-ws-$1" >/dev/null 2>&1 || true
-  docker run -d --name "dzt-ws-$1" --entrypoint sh -e ENROLL_URL=http://127.0.0.1:9/ \
+  docker run -d --name "dzt-ws-$1" --entrypoint sh -e ENROLL_URL=http://127.0.0.1:9/ -e CORE_API=http://127.0.0.1:9 \
     -e CORE_WS=ws://127.0.0.1:8099 -e HA_WAIT=1 -e MODE="${4:-}" -e FAKE="$(cat tests/fake_ha_ws.sh)" \
     -e STATE="{\"stable\":{$2,$DEFAULTS},\"pending\":null,\"revert_at\":null,\"active_config_type\":\"stable\",\"default\":{}}" \
     -e OPTS="{\"subdomain\":\"klant1\",\"servers\":[\"t1.example.test\"]${3:-}}" "$IMG" -c '
@@ -78,7 +78,7 @@ scenario() {
 }
 state() { docker exec "dzt-ws-$1" jq -c "$2" /tmp/state.json; }
 sent() { docker exec "dzt-ws-$1" sh -c "grep -c '\"type\":\"$2\"' /tmp/ws_requests || true"; }
-check() { if eval "$2"; then :; else echo "FAIL: $1"; docker logs "dzt-ws-$3" 2>&1 | tail -8; exit 1; fi; }
+check() { if eval "$2"; then :; else echo "FAIL: $1"; docker logs "dzt-ws-$3" 2>&1 | tail -8; docker logs "dzt-$3" 2>&1 | tail -8; exit 1; fi; }
 trap 'docker rm -f "$id" dzt-ws-fresh dzt-ws-done dzt-ws-merge dzt-ws-stored dzt-ws-off dzt-ws-old >/dev/null 2>&1' EXIT
 
 scenario fresh '"server_port":80'
@@ -105,5 +105,42 @@ check "the opt-out was ignored" '[ "$(sent off http/config/configure)" -eq 0 ] &
 scenario old '"server_port":8123' '' old
 check "no manual instruction on an older Home Assistant" 'docker logs dzt-ws-old 2>&1 | grep -q "Trust X-Forwarded-For"' old
 check "the tunnel did not start on an older Home Assistant" 'docker exec dzt-ws-old grep -q "localPort = 8123" /tmp/frpc-t1.example.test.toml' old
+
+# --- A refused subdomain becomes a notification in Home Assistant ---------------
+# refused <name> <enroll answer> <language> [subdomain]: the app next to stand-ins
+# for DZone's enroll endpoint and for Home Assistant's REST API (which records
+# what it is sent).
+refused() {
+  docker rm -f "dzt-no-$1" >/dev/null 2>&1 || true
+  docker run -d --name "dzt-no-$1" --entrypoint sh -e ENROLL_URL=http://127.0.0.1:8098/ha-enroll \
+    -e CORE_API=http://127.0.0.1:8097 -e ENROLL="$2" -e HA="{\"language\":\"$3\"}" \
+    -e OPTS="{\"subdomain\":\"${4:-klant1}\",\"servers\":[\"t1.example.test\"]}" "$IMG" -c '
+      mkdir -p /data
+      printf %s "$OPTS" > /data/options.json
+      serve() { while true; do printf "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s" "${#2}" "$2" | nc -l -p "$1" >> "$3" 2>/dev/null; done; }
+      serve 8098 "$ENROLL" /tmp/enroll_requests &
+      serve 8097 "$HA" /tmp/ha_requests &
+      sleep 1
+      exec /init /run.sh' >/dev/null
+  sleep 12
+}
+# The app stops when it refuses a subdomain, so read the record from the stopped container.
+told() { docker cp "dzt-no-$1":/tmp/ha_requests - 2>/dev/null | tar -xO 2>/dev/null | grep -ac "$2" || true; }
+running() { docker inspect -f '{{.State.Running}}' "dzt-no-$1" 2>/dev/null; }
+trap 'docker rm -f "$id" dzt-ws-fresh dzt-ws-done dzt-ws-merge dzt-ws-stored dzt-ws-off dzt-ws-old dzt-no-taken dzt-no-reserved dzt-no-format dzt-no-ok >/dev/null 2>&1' EXIT
+
+refused taken '{"status":"taken"}' nl
+check "no Dutch notification for a subdomain that is taken" '[ "$(told taken "persistent_notification/create")" -ge 1 ] && [ "$(told taken "al in gebruik door een andere installatie")" -ge 1 ]' no-taken
+check "the app kept running with a taken subdomain" '[ "$(running taken)" = "false" ]' no-taken
+
+refused reserved '{"status":"invalid"}' fr
+check "no French notification for a reserved subdomain" '[ "$(told reserved "est pas autoris")" -ge 1 ]' no-reserved
+
+refused format '{"status":"pending"}' en 'not_valid!'
+check "no English notification for a malformed subdomain" '[ "$(told format "cannot be used as a subdomain")" -ge 1 ]' no-format
+
+refused ok '{"status":"pending"}' nl
+check "the app stopped although the subdomain was accepted" '[ "$(running ok)" = "true" ]' no-ok
+check "an accepted subdomain did not clear the notification" '[ "$(told ok "persistent_notification/dismiss")" -ge 1 ] && [ "$(told ok "persistent_notification/create")" -eq 0 ]' no-ok
 
 echo "OK"

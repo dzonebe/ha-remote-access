@@ -1,5 +1,10 @@
 # Wijzigingen
 
+## 0.5.6
+
+- Is het gekozen subdomein al in gebruik of niet toegestaan, dan krijg je daar
+  een melding van in Home Assistant zelf, en niet alleen in het logboek.
+
 ## 0.5.5
 
 - Het logboek toont korte, leesbare meldingen (verbonden, wacht op goedkeuring,

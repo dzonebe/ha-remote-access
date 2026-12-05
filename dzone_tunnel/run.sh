@@ -12,10 +12,60 @@ OPTIONS=/data/options.json
 # Capitals and stray spaces are what people type most; accept them.
 SUBDOMAIN="$(jq -r '.subdomain // ""' "$OPTIONS" | tr 'A-Z' 'a-z' | tr -d '[:space:]')"
 
+# --- Telling the user that the subdomain has to change -------------------------
+# The Configuration screen cannot check a subdomain against DZone when it is
+# saved, and an error in this log is easy to miss. So a refused subdomain also
+# becomes a notification in Home Assistant itself (the bell in the sidebar), in
+# the user's language.
+CORE_API="${CORE_API:-http://supervisor/core/api}"
+NOTIFICATION='dzone_remote_access'
+
+core_api() { # core_api <GET|POST> <path> [json body]
+  curl -s -m 15 -X "$1" -H "Authorization: Bearer ${SUPERVISOR_TOKEN:-}" \
+    -H 'Content-Type: application/json' ${3:+-d "$3"} "${CORE_API}/$2" 2>/dev/null || true
+}
+
+# refuse_subdomain <taken|reserved|format>: notifies, then stops the app.
+refuse_subdomain() {
+  local lang where title reason log
+  lang="$(core_api GET config | jq -r '.language // "en"' 2>/dev/null || echo en)"
+  case "$lang" in
+    nl*) title="DZone Remote Access: kies een ander subdomein"
+         where="Pas het aan onder Instellingen > Apps > DZone Remote Access > Configuratie en start de app opnieuw."
+         case "$1" in
+           taken)    reason="Het subdomein '${SUBDOMAIN}' is al in gebruik door een andere installatie." ;;
+           reserved) reason="Het subdomein '${SUBDOMAIN}' is niet toegestaan." ;;
+           *)        reason="'${SUBDOMAIN}' kan niet als subdomein gebruikt worden. Gebruik alleen letters, cijfers en koppeltekens, bijvoorbeeld: familie-janssens." ;;
+         esac ;;
+    fr*) title="DZone Remote Access : choisissez un autre sous-domaine"
+         where="Modifiez-le sous Paramètres > Applications > DZone Remote Access > Configuration et redémarrez l'application."
+         case "$1" in
+           taken)    reason="Le sous-domaine '${SUBDOMAIN}' est déjà utilisé par une autre installation." ;;
+           reserved) reason="Le sous-domaine '${SUBDOMAIN}' n'est pas autorisé." ;;
+           *)        reason="'${SUBDOMAIN}' ne peut pas servir de sous-domaine. Utilisez uniquement des lettres, des chiffres et des traits d'union, par exemple : famille-janssens." ;;
+         esac ;;
+    *)   title="DZone Remote Access: choose another subdomain"
+         where="Change it under Settings > Apps > DZone Remote Access > Configuration and start the app again."
+         case "$1" in
+           taken)    reason="The subdomain '${SUBDOMAIN}' is already used by another installation." ;;
+           reserved) reason="The subdomain '${SUBDOMAIN}' is not allowed." ;;
+           *)        reason="'${SUBDOMAIN}' cannot be used as a subdomain. Use only letters, digits and hyphens, for example: family-janssens." ;;
+         esac ;;
+  esac
+  core_api POST services/persistent_notification/create \
+    "$(jq -n --arg id "$NOTIFICATION" --arg t "$title" --arg m "${reason} ${where}" \
+      '{notification_id: $id, title: $t, message: $m}')" >/dev/null
+  case "$1" in
+    taken)    log="Subdomain '${SUBDOMAIN}' is already used by another installation. Choose another one under Configuration and start the app again. Reinstalled this installation without a backup? Contact DZone." ;;
+    reserved) log="Subdomain '${SUBDOMAIN}' is not allowed. Choose another one under Configuration and start the app again." ;;
+    *)        log="'${SUBDOMAIN}' cannot be used as a subdomain. Use only letters, digits and hyphens, for example: family-janssens. Change it under Configuration and start the app again." ;;
+  esac
+  bashio::exit.nok "$log"
+}
+
 # Checked here, not in the option schema: Home Assistant would show the raw
 # pattern as the error. The value is also written into a config file below.
-[[ "$SUBDOMAIN" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] \
-  || bashio::exit.nok "'${SUBDOMAIN}' cannot be used as a subdomain. Use only letters, digits and hyphens, for example: family-janssens. Change it under Configuration and start the app again."
+[[ "$SUBDOMAIN" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || refuse_subdomain format
 
 # --- Home Assistant's HTTP settings -------------------------------------------
 # Read and changed through Home Assistant's own websocket API, the same way
@@ -159,11 +209,13 @@ case "$STATUS" in
            bashio::log.warning "The connection starts by itself within a few minutes after payment. Pairing code: ${CODE}" ;;
   blocked) bashio::log.warning "Remote access is blocked. Contact DZone. Pairing code: ${CODE}" ;;
   expired) bashio::log.warning "Your subscription has ended. Renew here: ${SUBSCRIBE_URL}" ;;
-  taken)   bashio::exit.nok "Subdomain '${SUBDOMAIN}' belongs to another installation. Choose another one, or contact DZone if this installation was reinstalled. Pairing code: ${CODE}" ;;
-  invalid) bashio::exit.nok "Subdomain '${SUBDOMAIN}' is not allowed. Choose another one." ;;
+  taken)   refuse_subdomain taken ;;
+  invalid) refuse_subdomain reserved ;;
   busy)    bashio::log.warning "DZone cannot take the request right now; restart this app later. Pairing code: ${CODE}" ;;
   *)       bashio::log.warning "Could not reach DZone to check the status; connecting anyway. Pairing code: ${CODE}" ;;
 esac
+# The subdomain is accepted: an earlier notification about it no longer applies.
+core_api POST services/persistent_notification/dismiss "{\"notification_id\":\"${NOTIFICATION}\"}" >/dev/null
 
 trap 'exit 0' TERM INT
 
