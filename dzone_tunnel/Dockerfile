@@ -25,7 +25,7 @@ RUN set -eux; \
       "frp_${FRP_VERSION}_linux_${arch}/frpc"; \
     rm /tmp/frp.tgz
 
-COPY run.sh /
+COPY run.sh frpc-log.awk /
 RUN chmod a+x /run.sh
 
 CMD [ "/run.sh" ]

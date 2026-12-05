@@ -23,8 +23,27 @@ sleep 5
 docker exec "$id" grep -Eqx '[a-f0-9]{64}' /data/token || { echo "FAIL: no token was generated"; exit 1; }
 n=$(docker exec "$id" sh -c 'for f in /tmp/frpc-*.toml; do frpc verify -c "$f" >&2 || exit 1; echo; done | wc -l')
 [ "$n" -eq 2 ] || { echo "FAIL: expected 2 valid configs, got $n"; exit 1; }
-# The log filter must let frpc's ordinary lines through, unbuffered.
-docker logs "$id" 2>&1 | grep -q "try to connect to server" || { echo "FAIL: frpc output is missing from the log"; exit 1; }
+# The log shows a readable message, once, and none of frpc's own lines.
+log=$(docker logs "$id" 2>&1)
+[ "$(grep -c "Cannot reach t1.example.test right now" <<<"$log")" -eq 1 ] || { echo "FAIL: no single readable message for an unreachable server"; echo "$log" | tail -5; exit 1; }
+if grep -qE "client/service.go|\[W\]|\[I\]" <<<"$log"; then echo "FAIL: raw frpc lines reached the log"; exit 1; fi
+
+# frpc-log.awk on lines as frpc really writes them.
+nice=$(printf '%s\n' \
+  '2026-12-04 18:40:36.296 [I] [sub/root.go:194] start frpc service for config file [/tmp/x.toml] with aggregated configuration' \
+  '2026-12-04 18:40:36.300 [W] [client/service.go:380] connect to server error: invalid subdomain or token' \
+  '2026-12-04 18:40:40.300 [W] [client/service.go:380] connect to server error: invalid subdomain or token' \
+  '2026-12-04 18:40:44.465 [I] [client/service.go:389] [273ce667e763677f] login to server success, get run id [273ce667e763677f]' \
+  '2026-12-04 18:40:44.504 [I] [client/control.go:174] [273ce667e763677f] [ha] start proxy success' \
+  '2026-12-04 18:41:28.713 [E] [client/control.go:153] [273ce667e763677f] StartWorkConn contains error: work connection pool is full, discarding' \
+  '2026-12-04 18:42:00.000 [E] [proxy/proxy_wrapper.go:262] [273ce667e763677f] [ha] connect to local service [homeassistant:8123] error: dial tcp 172.30.32.1:8123: connect: connection refused' \
+  '2026-12-04 18:43:00.000 [W] [client/control.go:99] [273ce667e763677f] something unexpected happened' \
+  | docker run --rm -i --entrypoint awk "$IMG" -v server=tunnel1.dzone.be -v port=8123 -v url=https://klant1.ha.dzone.be -f /frpc-log.awk | sed 's/^\[[0-9:]*\] //')
+expected='WARNING: Not active yet for https://klant1.ha.dzone.be. Waiting for approval or payment; trying again automatically.
+INFO: Remote access is active: https://klant1.ha.dzone.be
+WARNING: Home Assistant is not answering on port 8123; it may be restarting.
+WARNING: something unexpected happened'
+[ "$nice" = "$expected" ] || { echo "FAIL: frpc-log.awk output differs:"; echo "$nice"; exit 1; }
 
 # A subdomain that could break out of the TOML string must stop the app, with
 # a message a customer can act on.

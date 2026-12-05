@@ -1,5 +1,10 @@
 # Wijzigingen
 
+## 0.5.5
+
+- Het logboek toont korte, leesbare meldingen (verbonden, wacht op goedkeuring,
+  server niet bereikbaar) in plaats van technische regels.
+
 ## 0.5.4
 
 - De link om je abonnement te beheren verschijnt alleen nog als je een

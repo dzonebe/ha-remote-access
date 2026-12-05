@@ -195,14 +195,14 @@ requestHeaders.set.x-forwarded-proto = "https"
 EOF
   )
 
-  bashio::log.info "Starting tunnel to ${SERVER}"
+  bashio::log.info "Connecting to ${SERVER}"
   (
     while true; do
-      # frps drops spare connections it asked for during a burst of requests and
-      # frpc logs each one as an error. No request is lost, so keep it out of
-      # the log customers read.
-      frpc -c "$CONF" 2>&1 | awk '!/work connection pool is full, discarding/ { print; fflush() }' || true
-      bashio::log.warning "Tunnel to ${SERVER} stopped, restarting in 5 seconds"
+      # frpc's own log is written for developers; frpc-log.awk turns it into
+      # the few messages a customer needs.
+      frpc -c "$CONF" 2>&1 | awk -v server="$SERVER" -v port="$HA_PORT" \
+        -v url="https://${SUBDOMAIN}.ha.dzone.be" -f /frpc-log.awk || true
+      bashio::log.warning "The connection to ${SERVER} stopped; starting it again in 5 seconds."
       sleep 5
     done
   ) &
